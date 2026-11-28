@@ -27,7 +27,6 @@ The setup script expects these files in the same directory as the script.
 ## Installation
 
 ```bash
-chmod +x podman-disposable-container.sh
 ./podman-disposable-container.sh
 ```
 
@@ -37,7 +36,7 @@ The script:
 2. Copies `Containerfile` and `policy.json` to `~/containers/disposable/`, and `disposable.container` to `~/.config/containers/systemd/`.
 3. Generates a passphrase-less Ed25519 dummy key at `~/.ssh/disposable_ed25519` (mode `0600`) if it does not exist.
 4. (Re)creates the Podman secret `disposable-ssh-key` from that key.
-5. Builds the image `disposable:alpine`, applying `policy.json` to this build only.
+5. Builds the image `disposable:alpine` without the layer cache, pulling the latest Alpine base and packages, and applies `policy.json` to this build only.
 6. Runs `systemctl --user daemon-reload` and restarts `disposable.service`.
 7. Waits up to ~15 seconds for the container to become ready.
 8. Opens a shell with `podman exec -it disposable /bin/sh` (`-i` only for non-interactive input).
@@ -70,7 +69,7 @@ Host *
     UserKnownHostsFile /tmp/known_hosts
 ```
 
-The key is mounted from the `disposable-ssh-key` secret at `/home/disposable-container/.ssh/disposable_ed25519` (UID/GID 1000, mode `0400`), so it is never baked into the image. Known hosts live in `/tmp` and are lost when the container is recreated.
+The key is mounted from the `disposable-ssh-key` secret at `/home/disposable-container/.ssh/disposable_ed25519` (UID/GID 1000, mode `0400`), so it is never baked into the image. The image contains only an empty placeholder at that path, so the secret has a mount point on the read-only root filesystem. Known hosts live in `/tmp` and are lost when the container is recreated.
 
 ## Connecting to Devices
 

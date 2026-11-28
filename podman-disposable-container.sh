@@ -57,9 +57,9 @@ if podman secret exists disposable-ssh-key 2>/dev/null; then
 fi
 podman secret create disposable-ssh-key "$SSH_KEY"
 
-# 6. Build the container image, applying the image policy to this build only
+# 6. Build the container image from a fresh base and packages, applying the image policy to this build only
 cd ~/containers/disposable
-podman build --signature-policy ~/containers/disposable/policy.json \
+podman build --pull=always --no-cache --signature-policy ~/containers/disposable/policy.json \
     -t disposable:alpine -f Containerfile .
 
 # 7. Reload and restart Quadlet systemd service
