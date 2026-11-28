@@ -36,7 +36,7 @@ The script:
 2. Copies `Containerfile` and `policy.json` to `~/containers/disposable/`, and `disposable.container` to `~/.config/containers/systemd/`.
 3. Generates a passphrase-less Ed25519 dummy key at `~/.ssh/disposable_ed25519` (mode `0600`) if it does not exist.
 4. (Re)creates the Podman secret `disposable-ssh-key` from that key.
-5. Builds the image `disposable:alpine`, applying `policy.json` to this build only.
+5. Builds the image `disposable:alpine` without the layer cache, pulling the latest Alpine base and packages, and applies `policy.json` to this build only.
 6. Runs `systemctl --user daemon-reload` and restarts `disposable.service`.
 7. Waits up to ~15 seconds for the container to become ready.
 8. Opens a shell with `podman exec -it disposable /bin/sh` (`-i` only for non-interactive input).
