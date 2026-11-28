@@ -27,7 +27,6 @@ The setup script expects these files in the same directory as the script.
 ## Installation
 
 ```bash
-chmod +x podman-disposable-container.sh
 ./podman-disposable-container.sh
 ```
 
