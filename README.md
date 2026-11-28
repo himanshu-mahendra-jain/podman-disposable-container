@@ -69,7 +69,7 @@ Host *
     UserKnownHostsFile /tmp/known_hosts
 ```
 
-The key is mounted from the `disposable-ssh-key` secret at `/home/disposable-container/.ssh/disposable_ed25519` (UID/GID 1000, mode `0400`), so it is never baked into the image. Known hosts live in `/tmp` and are lost when the container is recreated.
+The key is mounted from the `disposable-ssh-key` secret at `/home/disposable-container/.ssh/disposable_ed25519` (UID/GID 1000, mode `0400`), so it is never baked into the image. The image contains only an empty placeholder at that path, so the secret has a mount point on the read-only root filesystem. Known hosts live in `/tmp` and are lost when the container is recreated.
 
 ## Connecting to Devices
 

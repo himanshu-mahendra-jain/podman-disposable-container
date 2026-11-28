@@ -11,9 +11,10 @@ RUN apk add --no-cache openssh-client ca-certificates \
         '    StrictHostKeyChecking accept-new' \
         '    UserKnownHostsFile /tmp/known_hosts' \
         > /home/disposable-container/.ssh/config \
+    && touch /home/disposable-container/.ssh/disposable_ed25519 \
     && chown -R disposable-container:disposable-container /home/disposable-container \
     && chmod 700 /home/disposable-container/.ssh \
-    && chmod 600 /home/disposable-container/.ssh/config
+    && chmod 600 /home/disposable-container/.ssh/config /home/disposable-container/.ssh/disposable_ed25519
 
 USER disposable-container
 WORKDIR /home/disposable-container
