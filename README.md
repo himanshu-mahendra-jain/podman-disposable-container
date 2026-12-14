@@ -1,15 +1,13 @@
 # Podman Disposable Container
 
-A small, rootless, hardened disposable Alpine Linux container managed by Podman and systemd Quadlet, for SSH into local devices (e.g. a Raspberry Pi, router or NAS) by IP address.
+This project sets up a small disposable Alpine Linux container for SSH into devices on your local network, such as a Raspberry Pi, a router or a NAS. The container is rootless and hardened, and Podman runs it from a systemd Quadlet unit.
 
-The setup builds a local Alpine image containing only an OpenSSH client and CA certificates, runs it as an unprivileged user, and supplies a dummy SSH key through a Podman secret. The container has a read-only root filesystem, no Linux capabilities, restricted devices and kernel interfaces, resource limits, and rootless IPv4 TCP-only networking.
+The setup script builds a local Alpine image whose only added package is an OpenSSH client, runs it as an unprivileged user, and gives it a dummy SSH key through a Podman secret. The container has a read-only root filesystem, no Linux capabilities, a minimal `/dev`, masked kernel interfaces, resource limits, and IPv4 TCP-only networking that maps no address to the host.
 
 ## Requirements
 
-* Latest Debian or a Debian-based distribution (e.g. Ubuntu) with the latest Podman. On other distributions, install Podman, `uidmap` and `ssh-keygen` manually; the script skips package installation when `apt-get` is unavailable.
-* A regular (non-root) user; `sudo` is used only to install packages
-* systemd user services with an active user bus
-* Podman, `uidmap` and `openssh-client` (installed automatically on Debian-based systems)
+* The latest Debian or a Debian-based distribution such as Ubuntu, with the latest Podman. The script installs Podman, `uidmap`, `passt`, `catatonit` and `openssh-client` there with `apt-get`. On other distributions it skips that step, so install Podman, `uidmap`, `passt`, `catatonit` and `ssh-keygen` yourself first.
+* A regular user account with systemd user services and an active user bus. The script refuses to run as root and uses `sudo` only to install packages.
 
 ## Project Files
 
@@ -22,7 +20,7 @@ The setup builds a local Alpine image containing only an OpenSSH client and CA c
 └── policy.json                      # Podman image policy
 ```
 
-The setup script expects these files in the same directory as the script.
+The setup script reads the other files from its own directory, so keep them together. Do not put the checkout in `~/containers/disposable`, which the script uses for its build files.
 
 ## Installation
 
@@ -32,30 +30,32 @@ The setup script expects these files in the same directory as the script.
 
 The script:
 
-1. Installs Podman, `uidmap` and `openssh-client` via `apt-get` (if available) and checks that required commands exist.
-2. Copies `Containerfile` and `policy.json` to `~/containers/disposable/`, and `disposable.container` to `~/.config/containers/systemd/`.
-3. Generates a passphrase-less Ed25519 dummy key at `~/.ssh/disposable_ed25519` (mode `0600`) if it does not exist.
-4. (Re)creates the Podman secret `disposable-ssh-key` from that key.
-5. Builds the image `disposable:alpine` without the layer cache, pulling the latest Alpine base and packages, and applies `policy.json` to this build only.
-6. Runs `systemctl --user daemon-reload` and restarts `disposable.service`.
-7. Waits up to ~15 seconds for the container to become ready.
-8. Opens a shell with `podman exec -it disposable /bin/sh` (`-i` only for non-interactive input).
+1. Installs Podman, `uidmap`, `passt`, `catatonit` and `openssh-client` with `apt-get` where it exists, then checks that `podman`, `newuidmap`, `pasta`, `ssh-keygen` and `systemctl` are available. It stops if a container named `disposable` exists that `disposable.service` did not start, because the service would replace it.
+2. Copies `Containerfile` and `policy.json` to `~/containers/disposable/`.
+3. Generates a dummy Ed25519 key without a passphrase at `~/.ssh/disposable_ed25519` (mode `0600`), unless one exists. It stops if an existing file is not a valid private key, and recreates a missing `.pub` file from the key.
+4. Builds the image `localhost/disposable:alpine` without the layer cache, pulling the latest Alpine base and packages, and applies `policy.json` to this build only. If the build fails, the script stops here and an earlier installation stays as it was.
+5. Creates the Podman secret `disposable-ssh-key` from the key, replacing an earlier one, and copies `disposable.container` to `~/.config/containers/systemd/`.
+6. Runs `systemctl --user daemon-reload`, stops with Quadlet's error message if Quadlet rejects `disposable.container` or a drop-in file, and restarts `disposable.service`. It also stops if the service comes from another `disposable.container` that Quadlet reads first. If the service fails to start, it prints the service's status and last log lines.
+7. Waits up to 15 seconds for the container to run.
+8. Deletes the untagged images of earlier runs. It selects them by the label `built-by=podman-disposable-container`, so it deletes no other image.
+9. Opens a shell with `podman exec -it disposable /bin/sh`, or with `-i` alone when its input is not a terminal.
 
-The script refuses to run as root. It is safe to re-run: it refreshes configuration, reuses the existing `~/.ssh/disposable_ed25519`, recreates the secret, rebuilds the image, and restarts the service.
+You can re-run the script at any time. It copies the files again, keeps the existing `~/.ssh/disposable_ed25519`, recreates the secret, rebuilds the image, restarts the service, and deletes the image it replaced.
 
-To enter the running container manually:
+The service does not start on its own after a reboot. To start it again without rebuilding, and to open a shell in it:
 
 ```bash
+systemctl --user start disposable.service
 podman exec -it disposable /bin/sh
 ```
 
 ## Container Image
 
 * Base: `docker.io/library/alpine:latest`
-* Packages: `openssh-client`, `ca-certificates`
+* Package added to the base: `openssh-client`
 * User: `disposable-container` (UID/GID 1000), home and working directory `/home/disposable-container`
 * Tag: `localhost/disposable:alpine`, used with `Pull=never` so the service never pulls images
-* The service process runs `sleep infinity`; shells are attached separately via `podman exec`
+* Main process: `sleep infinity` under Podman's init program (`RunInit=true`). It only keeps the container running; you attach shells with `podman exec`.
 
 ### SSH Configuration
 
@@ -67,46 +67,49 @@ Host *
     IdentitiesOnly yes
     StrictHostKeyChecking accept-new
     UserKnownHostsFile /tmp/known_hosts
+    ConnectTimeout 10
 ```
 
-The key is mounted from the `disposable-ssh-key` secret at `/home/disposable-container/.ssh/disposable_ed25519` (UID/GID 1000, mode `0400`), so it is never baked into the image. The image contains only an empty placeholder at that path, so the secret has a mount point on the read-only root filesystem. Known hosts live in `/tmp` and are lost when the container is recreated.
+Podman mounts the key from the `disposable-ssh-key` secret at `/home/disposable-container/.ssh/disposable_ed25519` (UID/GID 1000, mode `0400`), so the image never contains it. The image has only an empty placeholder at that path, which gives the secret a mount point on the read-only root filesystem. `ssh` records known hosts in `/tmp/known_hosts`, and they are lost when the container is recreated.
 
 ## Connecting to Devices
 
-UDP is disabled, so the container has no DNS. Connect by IP address:
+To allow key login, add the contents of `~/.ssh/disposable_ed25519.pub` to `~/.ssh/authorized_keys` on each device.
+
+UDP is disabled, so name lookups fail. Connect by IP address:
 
 ```bash
 ssh pi@192.168.1.50
 ```
 
-To use names instead, add one `AddHost=` line per device to `disposable.container` under `[Container]`, then re-run the setup script:
+To use names instead, create the drop-in file `~/.config/containers/systemd/disposable.container.d/hosts.conf` with one `AddHost=` line per device:
 
 ```ini
+[Container]
 AddHost=pi:192.168.1.50
 AddHost=nas:192.168.1.20
 ```
 
-`ssh pi@pi` then works without DNS. mDNS names such as `raspberrypi.local` are not available. Give devices a static IP or DHCP reservation so entries stay valid.
-
-Copy `~/.ssh/disposable_ed25519.pub` to each device's `~/.ssh/authorized_keys` to allow key login.
+Then run `systemctl --user daemon-reload` and `systemctl --user restart disposable.service`. `ssh pi@pi` now works without a name lookup, and the setup script leaves the file alone, so the names survive a re-run. mDNS names such as `raspberrypi.local` are not available. Give each device a static IP address or a DHCP reservation so the entries stay valid.
 
 ## Hardening
 
 | Area | Setting |
 | --- | --- |
 | Privileges | Rootless Podman, non-root user, `DropCapability=all`, `NoNewPrivileges=true` |
-| Filesystem | `ReadOnly=true`, `ReadOnlyTmpfs=true`; `/tmp` and `/run` are tmpfs with `noexec,nosuid,nodev`; no volumes or bind mounts |
-| Resources | `PidsLimit=32`, `MemoryMax=128M`, `CPUQuota=100%` |
-| Devices | `DevicePolicy=closed` |
+| Filesystem | `ReadOnly=true`, `ReadOnlyTmpfs=false`; the user can write only to `/tmp`, a 16 MB tmpfs with `noexec,nosuid,nodev`; no volumes or host directories |
+| Resources | `PidsLimit=32`, `MemoryMax=128M`, `MemorySwapMax=0`, `CPUQuota=100%` |
+| Devices | Only the `/dev` nodes Podman creates by default (`null`, `zero`, `full`, `random`, `urandom`, `tty`) |
 | Kernel interfaces | Masked: `/proc/{acpi,kcore,keys,latency_stats,sched_debug,scsi,timer_list,timer_stats}`, `/sys/firmware`, `/sys/fs/selinux`, `/sys/kernel/{debug,tracing,security}` |
-| Network | `Network=pasta:--ipv4-only,--no-udp,--no-icmp,--no-dhcp,--no-map-gw` (IPv4 TCP only; no DNS; host not reachable) |
-| Address families | `AF_UNIX`, `AF_INET`, `AF_NETLINK` |
-| System calls | `SystemCallArchitectures=native` (no custom `SystemCallFilter`) |
+| Network | `Network=pasta:--ipv4-only,--no-udp,--no-icmp,--no-dhcp,--no-map-gw,--map-guest-addr,none` (IPv4 TCP only; no name lookups; no address mapped to the host); `--hosts-file=image` keeps the host's `/etc/hosts` entries out |
+| System calls | Podman's default seccomp profile |
 | Restart | `Restart=no` |
+
+The unit leaves out systemd's own seccomp settings (`SystemCallArchitectures=`, `RestrictAddressFamilies=`) and `DevicePolicy=` on purpose. In a user unit, the seccomp settings stop Podman from starting the container after a reboot, and they do not apply to `podman exec` shells. A user service manager cannot enforce a device policy.
 
 ### Image Policy
 
-`policy.json` rejects all images by default, with one `insecureAcceptAnything` exception for `docker.io/library/alpine` (Docker transport). It is passed to `podman build --signature-policy` only, so the user's global Podman policy is left untouched.
+`policy.json` rejects every image except `docker.io/library/alpine` from a Docker registry, which it accepts without a signature check (`insecureAcceptAnything`). The script passes it only to `podman build --signature-policy`, so your global Podman policy stays unchanged.
 
 ## Verification
 
@@ -122,22 +125,34 @@ podman exec disposable ls -l /home/disposable-container/.ssh/disposable_ed25519
 podman exec disposable ip addr                    # network setup
 ```
 
+## Uninstall
+
+```bash
+systemctl --user stop disposable.service
+rm -rf ~/.config/containers/systemd/disposable.container ~/.config/containers/systemd/disposable.container.d
+systemctl --user daemon-reload
+podman secret rm disposable-ssh-key
+podman rmi localhost/disposable:alpine docker.io/library/alpine:latest
+rm -r ~/containers/disposable
+rm ~/.ssh/disposable_ed25519 ~/.ssh/disposable_ed25519.pub
+```
+
+These commands leave Podman and the other installed packages in place. The `podman rmi` line also removes the `alpine:latest` tag, so leave that name out if you use the image for something else. Also delete the public key from `~/.ssh/authorized_keys` on each device.
+
 ## Limitations
 
-This is a hardened disposable environment, not a guarantee of absolute isolation.
+The hardening reduces risk. It does not guarantee isolation.
 
-* Podman, the kernel, systemd, and the host remain part of the security boundary.
-* The container can make outbound IPv4 TCP connections to any address, including the internet; it is not restricted to the local network. Limiting it requires host firewall rules.
-* No DNS or mDNS: hosts must be reached by IP or `AddHost=` entries.
-* `--no-map-gw` blocks connections to the host running the container.
-* Reaching local devices depends on the host's network (e.g. some VM or ChromeOS Linux environments isolate the LAN).
-* The base image uses the `latest` tag and is accepted without signature verification.
-* The dummy SSH key has no passphrase, and `accept-new` trusts unknown host keys on first connect.
-* All container data is temporary; only the host-side `~/.ssh/disposable_ed25519` persists.
-* The service does not restart automatically after stopping.
+* The isolation depends on Podman, the kernel and systemd on the host. A flaw in any of them can break it.
+* The container can open IPv4 TCP connections to any address, including the internet, and is not limited to the local network. To limit it, add firewall rules on the host.
+* Name lookups fail and there is no mDNS, so reach devices by IP address or through `AddHost=` entries. DNS itself is not blocked: a program that queries a DNS server over TCP gets an answer.
+* The host is not fully out of reach. `--no-map-gw` and `--map-guest-addr none` stop pasta from mapping an address to the host, and the IP address that the container shares with the host leads to the container itself. A connection to any other address of the host, for example one on a second network interface or a VPN, reaches the host's services.
+* Whether local devices are reachable depends on the host's network. Some VM and ChromeOS Linux environments isolate the LAN.
+* The build pulls Alpine by its `latest` tag and accepts it without verifying a signature.
+* The dummy SSH key has no passphrase. `accept-new` trusts an unknown host key on the first connection, and the known hosts are lost each time the service starts, so a device whose key has changed in the meantime is accepted as new.
+* Everything in the container is temporary. Only the host's `~/.ssh/disposable_ed25519` key pair persists.
+* The service does not restart after it stops.
 
 ## License
 
-This project is independent of Podman and Alpine Linux, which remain subject to their own licenses.
-
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](LICENSE). It is independent of Podman and Alpine Linux, which remain subject to their own licenses.

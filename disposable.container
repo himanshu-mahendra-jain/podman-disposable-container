@@ -1,50 +1,106 @@
 [Unit]
 Description=Hardened disposable container
 
+[Quadlet]
+# Without DefaultDependencies=false, Quadlet makes the service wait for the
+# system's network-online.target, and on a host where nothing activates that
+# target every start is delayed by the full 90-second timeout of that wait.
+# The wait is unnecessary because this unit has no [Install] section, so it
+# starts only on request and never during boot.
+DefaultDependencies=false
+
 [Container]
 ContainerName=disposable
 Image=localhost/disposable:alpine
+
+# sleep only keeps the container running so that shells can be attached to it
+# with "podman exec". RunInit=true makes Podman's init program PID 1 and sleep
+# its child, for two reasons. As PID 1, sleep would never collect the orphaned
+# processes of those shells, and each would remain a zombie that counts toward
+# PidsLimit=. The kernel also does not deliver SIGTERM to a PID 1 that has no
+# handler for it, so a stop would take the full 10 seconds of Podman's stop
+# timeout. The init program collects the orphans and forwards SIGTERM.
 Exec=sleep infinity
-StopSignal=SIGKILL
+RunInit=true
+
+# Podman mounts the SSH key from a secret, so the image never contains it. uid
+# and gid make the key readable by the container's user, and mode 0400
+# satisfies ssh, which refuses a private key that other users can read.
 Secret=disposable-ssh-key,target=/home/disposable-container/.ssh/disposable_ed25519,uid=1000,gid=1000,mode=0400
 
-# Privilege isolation
+# An SSH client needs no Linux capabilities and no setuid programs.
 DropCapability=all
 NoNewPrivileges=true
 
-# Immutable root filesystem
+# /tmp is the only place the container's user can write, and nothing can be
+# executed from it. ssh writes its known_hosts file there. size=16m keeps the
+# tmpfs well below MemoryMax=, because its pages count toward that limit.
+#
+# ReadOnlyTmpfs=false stops Podman from adding its default writable tmpfs
+# mounts to the read-only root filesystem. One of them, /var/tmp, allows
+# execution.
+#
+# /run is a tmpfs that only root can write to. Podman mounts files of its own
+# there, and some Podman and crun versions cannot create a mount point on a
+# read-only root filesystem.
 ReadOnly=true
-ReadOnlyTmpfs=true
-
-# Temporary storage
-Tmpfs=/tmp:rw,noexec,nosuid,nodev
+ReadOnlyTmpfs=false
+Tmpfs=/tmp:rw,noexec,nosuid,nodev,size=16m
 Tmpfs=/run:rw,noexec,nosuid,nodev
 
-# Resource limits
 PidsLimit=32
 
-# Restrict sensitive kernel/proc interfaces
+# These kernel interfaces expose host state that an SSH client has no use for.
 Mask=/proc/acpi:/proc/kcore:/proc/keys:/proc/latency_stats:/proc/sched_debug:/proc/scsi:/proc/timer_list:/proc/timer_stats:/sys/firmware:/sys/fs/selinux:/sys/kernel/debug:/sys/kernel/tracing:/sys/kernel/security
 
-# Rootless user-mode networking (no UDP, so no DNS: connect by IP or add AddHost= entries)
-Network=pasta:--ipv4-only,--no-udp,--no-icmp,--no-dhcp,--no-map-gw
-# AddHost=pi:192.168.1.50
+# pasta gives the rootless container a network that is limited to IPv4 TCP.
+# UDP is off, so name lookups fail: connect by IP address, or give devices
+# names with AddHost= lines in a drop-in file, as the README describes.
+#
+# --no-map-gw stops pasta from mapping the gateway address to the host, and
+# "--map-guest-addr none" stops it from mapping any other address to the
+# host. The second option must be explicit because Podman otherwise passes
+# "--map-guest-addr 169.254.1.2", and connections from the container to that
+# address reach the host's own services, such as its SSH server.
+#
+# These options do not put the host out of reach. The address that the
+# container shares with the host leads to the container itself, but a
+# connection to any other address of the host reaches the host's services.
+Network=pasta:--ipv4-only,--no-udp,--no-icmp,--no-dhcp,--no-map-gw,--map-guest-addr,none
 
-# Use only the explicitly built local image
+# The setup script builds the image locally and no registry offers it, so the
+# service must never try to pull it.
 Pull=never
+
+# Podman otherwise copies the host's /etc/hosts into the container, which
+# shows the container every name and address listed there. With "image" the
+# file starts from the image's own /etc/hosts, and AddHost= entries still
+# apply.
+PodmanArgs=--hosts-file=image
 
 [Service]
 Restart=no
 
-# Resource limits
+# A stop ends sleep with SIGTERM, so the container exits with status 143.
+# Without this line systemd records every ordinary stop as a failure.
+SuccessExitStatus=143
+
+# These limits apply to the service's control group, which contains the
+# container and every shell attached to it with "podman exec". MemorySwapMax=0
+# is needed because MemoryMax= alone lets the group move memory to the host's
+# swap space and so use more than the limit.
 MemoryMax=128M
+MemorySwapMax=0
 CPUQuota=100%
 
-# Deny device access by default
-DevicePolicy=closed
-
-# Limit address families available to the service/runtime.
-RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
-
-# SystemCall Filter
-SystemCallArchitectures=native
+# This section must not use systemd's seccomp-based settings, such as
+# SystemCallArchitectures= and RestrictAddressFamilies=. In a user unit they
+# set no_new_privs on Podman itself, and Podman then cannot run the setuid
+# newuidmap helper that creates its user namespace when no other Podman process
+# is running, for example on the first start after a reboot. They would not
+# apply to shells attached with "podman exec" either, because those shells are
+# not children of this service.
+#
+# DevicePolicy= is absent because a user service manager lacks the privileges
+# to enforce it. The container's /dev contains only the device nodes that
+# Podman creates.
