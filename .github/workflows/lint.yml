@@ -1,0 +1,44 @@
+name: Lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # No later step uses git, so the checkout does not leave the job's token
+      # in the git configuration.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # GitHub's Ubuntu runners come with shellcheck, jq and Podman installed,
+      # so no step installs a tool.
+      - name: Lint the setup script with shellcheck
+        run: shellcheck podman-disposable-container.sh
+
+      # The setup script passes policy.json to podman build
+      # --signature-policy, and the build fails when the file is not valid
+      # JSON.
+      - name: Check that policy.json is valid JSON
+        run: jq empty policy.json
+
+      # Quadlet is the Podman program that generates disposable.service from
+      # disposable.container. It rejects a unit file that has a key it does
+      # not know, such as a mistyped one, and systemd then has no service to
+      # start. With --dryrun, Quadlet converts the unit files in
+      # QUADLET_UNIT_DIRS without installing anything, and it exits with an
+      # error when it rejects one. It prints the generated service to standard
+      # output, which this check does not need.
+      #
+      # The check uses the runner's Podman, so it does not show that an older
+      # Podman knows every key.
+      - name: Check disposable.container with Quadlet
+        run: QUADLET_UNIT_DIRS="$PWD" /usr/lib/systemd/system-generators/podman-system-generator --user --dryrun >/dev/null
