@@ -13,6 +13,10 @@ The setup script builds a local Alpine image whose only added package is an Open
 
 ```text
 .
+├── .github/
+│   ├── dependabot.yml               # Weekly updates for the workflow's actions
+│   └── workflows/
+│       └── lint.yml                 # Checks the script, the unit and policy.json
 ├── README.md
 ├── Containerfile                    # Alpine image definition
 ├── disposable.container             # Quadlet unit
@@ -40,9 +44,7 @@ The script:
 8. Deletes the untagged images of earlier runs. It selects them by the label `built-by=podman-disposable-container`, so it deletes no other image.
 9. Opens a shell with `podman exec -it disposable /bin/sh`, or with `-i` alone when its input is not a terminal.
 
-You can re-run the script at any time. It copies the files again, keeps the existing `~/.ssh/disposable_ed25519`, recreates the secret, rebuilds the image, restarts the service, and deletes the image it replaced.
-
-The service does not start on its own after a reboot. To start it again without rebuilding, and to open a shell in it:
+You can re-run the script at any time. It copies the files again, keeps the existing `~/.ssh/disposable_ed25519`, recreates the secret, rebuilds the image, restarts the service, and deletes the image it replaced. The service does not start on its own after a reboot. To start it again without rebuilding, and to open a shell in it:
 
 ```bash
 systemctl --user start disposable.service
