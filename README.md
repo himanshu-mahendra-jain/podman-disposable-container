@@ -7,24 +7,27 @@ The setup script builds a local Alpine image whose only added package is an Open
 ## Requirements
 
 * The latest Debian or a Debian-based distribution such as Ubuntu, with the latest Podman. The script installs Podman, `uidmap`, `passt`, `catatonit` and `openssh-client` there with `apt-get`. On other distributions it skips that step, so install Podman, `uidmap`, `passt`, `catatonit` and `ssh-keygen` yourself first.
-* A regular user account with systemd user services and an active user bus. The script refuses to run as root and uses `sudo` only to install packages.
+* A regular user account with systemd user services and an active user bus, which a login at the console or over SSH provides. The script stops before it changes anything when it cannot reach the user's systemd instance. It refuses to run as root and uses `sudo` only to install packages.
 
 ## Project Files
 
 ```text
 .
 ├── .github/
-│   ├── dependabot.yml               # Weekly updates for the workflow's actions
+│   ├── dependabot.yml               # Weekly updates for the workflows' actions
 │   └── workflows/
-│       └── lint.yml                 # Checks the script, the unit and policy.json
+│       ├── container-cycle.yml      # Runs the test below on a GitHub runner, on each pull request and weekly
+│       └── lint.yml                 # Checks the scripts, the unit and policy.json
 ├── README.md
 ├── Containerfile                    # Alpine image definition
 ├── disposable.container             # Quadlet unit
 ├── podman-disposable-container.sh   # Setup script
-└── policy.json                      # Podman image policy
+├── policy.json                      # Podman image policy
+└── tests/
+    └── setup-and-container-cycle.sh # Runs the setup and the container's whole cycle, and checks each step
 ```
 
-The setup script reads the other files from its own directory, so keep them together. Do not put the checkout in `~/containers/disposable`, which the script uses for its build files.
+The setup script reads the other files from its own directory, so keep them together. For the same reason it cannot run from a pipe such as `curl ... | bash`. Do not put the checkout in `~/containers/disposable`, which the script uses for its build files.
 
 ## Installation
 
@@ -32,7 +35,7 @@ The setup script reads the other files from its own directory, so keep them toge
 ./podman-disposable-container.sh
 ```
 
-The script:
+The script takes no arguments, and `--help` prints a short usage text. It:
 
 1. Installs Podman, `uidmap`, `passt`, `catatonit` and `openssh-client` with `apt-get` where it exists, then checks that `podman`, `newuidmap`, `pasta`, `ssh-keygen` and `systemctl` are available. It stops if a container named `disposable` exists that `disposable.service` did not start, because the service would replace it.
 2. Copies `Containerfile` and `policy.json` to `~/containers/disposable/`.
@@ -53,8 +56,7 @@ podman exec -it disposable /bin/sh
 
 ## Container Image
 
-* Base: `docker.io/library/alpine:latest`
-* Package added to the base: `openssh-client`
+* Base: `docker.io/library/alpine:latest`, with `openssh-client` as the only added package
 * User: `disposable-container` (UID/GID 1000), home and working directory `/home/disposable-container`
 * Tag: `localhost/disposable:alpine`, used with `Pull=never` so the service never pulls images
 * Main process: `sleep infinity` under Podman's init program (`RunInit=true`). It only keeps the container running; you attach shells with `podman exec`.
@@ -118,8 +120,7 @@ The unit leaves out systemd's own seccomp settings (`SystemCallArchitectures=`, 
 ```bash
 podman ps                                         # running containers
 podman inspect disposable                         # container details
-podman images                                     # local images
-podman secret ls                                  # secrets
+podman images && podman secret ls                 # local images and secrets
 systemctl --user status disposable.service --no-pager
 journalctl --user -u disposable.service           # service logs
 podman exec disposable id                         # container user
@@ -152,8 +153,7 @@ The hardening reduces risk. It does not guarantee isolation.
 * Whether local devices are reachable depends on the host's network. Some VM and ChromeOS Linux environments isolate the LAN.
 * The build pulls Alpine by its `latest` tag and accepts it without verifying a signature.
 * The dummy SSH key has no passphrase. `accept-new` trusts an unknown host key on the first connection, and the known hosts are lost each time the service starts, so a device whose key has changed in the meantime is accepted as new.
-* Everything in the container is temporary. Only the host's `~/.ssh/disposable_ed25519` key pair persists.
-* The service does not restart after it stops.
+* Everything in the container is temporary, and the service does not restart after it stops. Only the host's `~/.ssh/disposable_ed25519` key pair persists.
 
 ## License
 

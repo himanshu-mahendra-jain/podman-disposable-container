@@ -1,6 +1,42 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+    cat <<'EOF'
+Set up the disposable container for the user who runs this script, and open a shell in it
+
+Usage: ./podman-disposable-container.sh
+
+Run it as a regular user. It uses sudo only to install packages.
+Commands that are piped into it run in the container's shell.
+EOF
+}
+
+# The script takes no arguments. It stops at any argument, because a mistyped
+# option or a request for help must not start a setup.
+if [ "$#" -gt 0 ]; then
+    case "$1" in
+        -h | --help | help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Error: Unknown argument: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+fi
+
+# The script reads Containerfile, policy.json and disposable.container from
+# the directory of its own file. A script that bash reads from a pipe, as in
+# "curl ... | bash", has no file, and bash then leaves BASH_SOURCE empty.
+# Without this check SCRIPT_DIR would become the current directory, and the
+# setup would use whatever files of those names it finds there.
+if [ -z "${BASH_SOURCE[0]:-}" ] || [ ! -f "${BASH_SOURCE[0]}" ]; then
+    echo "Error: This script cannot run from a pipe, because it reads the project's other files from its own directory. Download the whole project, then run ./podman-disposable-container.sh in it." >&2
+    exit 1
+fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # The container is rootless: the image, the secret and the systemd unit all
@@ -16,6 +52,17 @@ fi
 # environment lacks them.
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+
+# The user's systemd instance generates disposable.service and starts it, so
+# the setup cannot finish without one. systemd runs it only while the user is
+# logged in or has lingering enabled, so an account that was reached from
+# another one with "su" or "sudo -u" may have none. The check comes before
+# the packages are installed, so that a host where the setup cannot finish
+# stays unchanged.
+if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "Error: Cannot connect to your systemd user instance, which runs the container. Log in as this user at the console or over SSH instead of switching to it with su or sudo, or keep the instance running with: sudo loginctl enable-linger $(id -un)" >&2
+    exit 1
+fi
 
 # uidmap provides the newuidmap and newgidmap helpers that rootless Podman needs
 # to create its user namespace, passt provides pasta, which connects the
