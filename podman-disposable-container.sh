@@ -1,6 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+    cat <<'EOF'
+Set up the disposable container for the user who runs this script, and open a shell in it
+
+Usage: ./podman-disposable-container.sh
+
+Run it as a regular user. It uses sudo only to install packages.
+Commands that are piped into it run in the container's shell.
+EOF
+}
+
+# The script takes no arguments. It stops at any argument, because a mistyped
+# option or a request for help must not start a setup.
+if [ "$#" -gt 0 ]; then
+    case "$1" in
+        -h | --help | help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Error: Unknown argument: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # The container is rootless: the image, the secret and the systemd unit all
