@@ -28,6 +28,15 @@ if [ "$#" -gt 0 ]; then
     esac
 fi
 
+# The script reads Containerfile, policy.json and disposable.container from
+# the directory of its own file. A script that bash reads from a pipe, as in
+# "curl ... | bash", has no file, and bash then leaves BASH_SOURCE empty.
+# Without this check SCRIPT_DIR would become the current directory, and the
+# setup would use whatever files of those names it finds there.
+if [ -z "${BASH_SOURCE[0]:-}" ] || [ ! -f "${BASH_SOURCE[0]}" ]; then
+    echo "Error: This script cannot run from a pipe, because it reads the project's other files from its own directory. Download the whole project, then run ./podman-disposable-container.sh in it." >&2
+    exit 1
+fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # The container is rootless: the image, the secret and the systemd unit all
