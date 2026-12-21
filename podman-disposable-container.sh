@@ -53,6 +53,17 @@ fi
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
 
+# The user's systemd instance generates disposable.service and starts it, so
+# the setup cannot finish without one. systemd runs it only while the user is
+# logged in or has lingering enabled, so an account that was reached from
+# another one with "su" or "sudo -u" may have none. The check comes before
+# the packages are installed, so that a host where the setup cannot finish
+# stays unchanged.
+if ! systemctl --user show-environment >/dev/null 2>&1; then
+    echo "Error: Cannot connect to your systemd user instance, which runs the container. Log in as this user at the console or over SSH instead of switching to it with su or sudo, or keep the instance running with: sudo loginctl enable-linger $(id -un)" >&2
+    exit 1
+fi
+
 # uidmap provides the newuidmap and newgidmap helpers that rootless Podman needs
 # to create its user namespace, passt provides pasta, which connects the
 # container to the network, and catatonit is the init program that RunInit=true
