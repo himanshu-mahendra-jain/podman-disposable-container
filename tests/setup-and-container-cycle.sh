@@ -293,10 +293,12 @@ echo 'echo "first-shell-$((6 * 7))"' | "$SETUP" 2>&1 | tee "$WORK_DIR/first-setu
 grep -Fx "first-shell-42" "$WORK_DIR/first-setup-output" >/dev/null \
     || fail "The container's shell did not run the command that was piped into the setup script."
 
+# These lines only describe the host in the test's output, so a Podman that
+# lacks one of the fields must not fail the test.
 echo
 podman --version
-podman info --format 'pasta: {{.Host.Pasta.Package}}'
-podman info --format 'runtime: {{.Host.OCIRuntime.Package}}, cgroups v{{.Host.CgroupsVersion}} with {{.Host.CgroupManager}}'
+podman info --format 'pasta: {{.Host.Pasta.Package}}' || true
+podman info --format 'runtime: {{.Host.OCIRuntime.Package}}, cgroups {{.Host.CgroupsVersion}} with {{.Host.CgroupManager}}' || true
 
 expect_equal "State of the service" "$(systemctl --user is-active "$SERVICE" || true)" "active"
 expect_equal "Unit in the container's label" \
