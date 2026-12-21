@@ -1,0 +1,49 @@
+name: Container cycle
+
+# There is no run on a push to main. GitHub's rule for the main branch lets a
+# pull request merge only when it is up to date with main and this check has
+# passed, so the merge puts on main the same files that the test ran on.
+on:
+  pull_request:
+  # The setup script installs the distribution's current Podman and builds the
+  # image from the current Alpine release, so the setup can break without a
+  # change in this repository. The weekly run finds that.
+  schedule:
+    - cron: "47 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  container-cycle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # No later step uses git, so the checkout does not leave the job's token
+      # in the git configuration.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The container runs as a service of the user's own systemd instance.
+      # systemd starts that instance when the user logs in or has lingering
+      # enabled, and a job is not a login. The setup script refuses to run
+      # without the instance, so the step waits until it answers.
+      - name: Start a systemd instance for the runner's account
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for _ in $(seq 1 30); do
+            if systemctl --user show-environment >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "The systemd user instance did not start." >&2
+          exit 1
+
+      # The test runs as the runner's regular user, as the setup script
+      # requires, and calls sudo where it needs root.
+      - name: Run the setup and the container's whole cycle
+        run: tests/setup-and-container-cycle.sh

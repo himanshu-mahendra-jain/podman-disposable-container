@@ -25,8 +25,8 @@ jobs:
 
       # GitHub's Ubuntu runners come with shellcheck, jq and Podman installed,
       # so no step installs a tool.
-      - name: Lint the setup script with shellcheck
-        run: shellcheck podman-disposable-container.sh
+      - name: Lint the setup script and the test with shellcheck
+        run: shellcheck podman-disposable-container.sh tests/setup-and-container-cycle.sh
 
       # The setup script passes policy.json to podman build
       # --signature-policy, and the build fails when the file is not valid
